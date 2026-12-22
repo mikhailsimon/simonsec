@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# SimonSec - Unified CLI & GUI Entrypoint (Parrot OS Security Toolkit)
+# ==============================================================================
+set -uo pipefail
+
+resolve_root() {
+    local src="${BASH_SOURCE[0]}"
+    if command -v readlink >/dev/null 2>&1; then
+        src="$(readlink -f "$src" 2>/dev/null || printf '%s' "$src")"
+    fi
+    local bin_dir
+    bin_dir="$(cd -- "$(dirname -- "$src")" && pwd)"
+    cd -- "${bin_dir}/.." && pwd
+}
+
+readonly SIMONSEC_ROOT="$(resolve_root)"
+export SIMONSEC_ROOT
+
+# Load core libraries
+# shellcheck source=../lib/common.sh
+source "${SIMONSEC_ROOT}/lib/common.sh"
+# shellcheck source=../lib/ui_cli.sh
+source "${SIMONSEC_ROOT}/lib/ui_cli.sh"
+# shellcheck source=../lib/ui_gui.sh
+source "${SIMONSEC_ROOT}/lib/ui_gui.sh"
+
+# Load feature modules
+# shellcheck source=../modules/diagnostics.sh
+source "${SIMONSEC_ROOT}/modules/diagnostics.sh"
+# shellcheck source=../modules/networking.sh
+source "${SIMONSEC_ROOT}/modules/networking.sh"
+# shellcheck source=../modules/apt.sh
+source "${SIMONSEC_ROOT}/modules/apt.sh"
+# shellcheck source=../modules/wireless.sh
+source "${SIMONSEC_ROOT}/modules/wireless.sh"
+
+print_help() {
+    cat <<EOF
+${SIMONSEC_NAME} v${SIMONSEC_VERSION} - Modular Pentesting & System Toolkit for Parrot OS
+
+Usage:
+  simonsec [OPTIONS] [MODULE]
+
+Options:
+  -g, --gui        Launch Zenity graphical interface (Parrot OS desktop)
+  -c, --check      Check Parrot OS environment & required tool dependencies
+  -v, --version    Show SimonSec version
+  -h, --help       Show this help message
+
+Direct Module Shortcuts (CLI or combined with --gui):
+  diag             System & Parrot OS diagnostics
+  net              Networking, TTL control, IP lookup, SSH, Nmap, AnonSurf
+  apt              Parrot OS / APT package management
+  wifi             Wireless auditing (monitor mode, airodump-ng, deauth, mdk4)
+
+Examples:
+  simonsec                 Launch interactive CLI main menu
+  simonsec --gui           Launch Zenity GUI main menu
+  simonsec wifi            Jump directly to Wireless Toolkit in CLI
+  simonsec --gui net       Jump directly to Networking in GUI
+  simonsec --check         Verify installed tools on Parrot OS
+EOF
+}
+
+main_menu_cli() {
+    while true; do
+        cli_header "Main Menu"
+        cli_menu "Select a Module" "Exit SimonSec" \
+            "System & Parrot OS Diagnostics" \
+            "Networking & Recon Toolkit" \
+            "APT / Parrot Package Manager" \
+            "Wireless Security Toolkit" \
+            "Dependency & Tool Health Check"
+
+        case "$MENU_CHOICE" in
+            0)
+                printf '\n'
+                log_ok "Goodbye!"
+                return 0
+                ;;
+            1) diag_menu_cli ;;
+            2) net_menu_cli ;;
+            3) apt_menu_cli ;;
+            4) wifi_menu_cli ;;
+            5)
+                printf '\n'
+                check_dependencies_report
+                cli_pause
+                ;;
+        esac
+    done
+}
+
+main_menu_gui() {
+    if ! can_use_gui; then
+        log_err "GUI mode requires a graphical display and 'zenity'."
+        if ! has_cmd zenity; then
+            log_info "Install zenity with: sudo apt update && sudo apt install -y zenity"
+        fi
+        log_info "Run 'simonsec' without --gui to use the interactive terminal interface."
+        return 1
+    fi
+
+    local choice
+    while true; do
+        choice="$(gui_menu "Main Menu (v${SIMONSEC_VERSION})" "SimonSec Modules" \
+            "System & Parrot OS Diagnostics" \
+            "Networking & Recon Toolkit" \
+            "APT / Parrot Package Manager" \
+            "Wireless Security Toolkit" \
+            "Dependency Health Check")" || return 0
+
+        case "$choice" in
+            "System & Parrot OS Diagnostics") diag_menu_gui ;;
+            "Networking & Recon Toolkit")     net_menu_gui ;;
+            "APT / Parrot Package Manager")   apt_menu_gui ;;
+            "Wireless Security Toolkit")      wifi_menu_gui ;;
+            "Dependency Health Check")
+                NO_COLOR=1 bash -c "source '${SIMONSEC_ROOT}/lib/common.sh'; check_dependencies_report" \
+                    | gui_text_info "Dependency Check" 760 520
+                ;;
+        esac
+    done
+}
+
+main() {
+    local mode="cli"
+    local target_module=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -g|--gui)
+                mode="gui"
+                shift
+                ;;
+            -c|--check)
+                check_dependencies_report
+                exit 0
+                ;;
+            -v|--version)
+                printf '%s %s\n' "$SIMONSEC_NAME" "$SIMONSEC_VERSION"
+                exit 0
+                ;;
+            -h|--help)
+                print_help
+                exit 0
+                ;;
+            diag|diagnostics|net|networking|apt|wifi|wireless)
+                target_module="$1"
+                shift
+                ;;
+            *)
+                log_err "Unknown option or module: $1"
+                printf 'Run "simonsec --help" for usage.\n' >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    if [[ "$mode" == "gui" ]]; then
+        if ! can_use_gui; then
+            log_err "GUI mode requires a graphical display and 'zenity'."
+            exit 1
+        fi
+        case "$target_module" in
+            "")                main_menu_gui ;;
+            diag|diagnostics)  diag_menu_gui ;;
+            net|networking)    net_menu_gui ;;
+            apt)               apt_menu_gui ;;
+            wifi|wireless)     wifi_menu_gui ;;
+        esac
+    else
+        case "$target_module" in
+            "")                main_menu_cli ;;
+            diag|diagnostics)  diag_menu_cli ;;
+            net|networking)    net_menu_cli ;;
+            apt)               apt_menu_cli ;;
+            wifi|wireless)     wifi_menu_cli ;;
+        esac
+    fi
+}
+
+main "$@"
